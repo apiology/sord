@@ -77,8 +77,8 @@ class ExampleRunner
       Dir.chdir(name.to_s) do
         # Add sord to gemfile.
         `echo "gem 'sord', path: '../../'" >> Gemfile`
-        # https://github.com/AaronC81/parlour/pull/156
-        `echo "gem 'parlour', github: 'apiology/parlour', branch: 'parse-stacked-overload-sigs-upstream'" >> Gemfile`
+        # Parlour's integration branch, with the unreleased Parlour PRs sord needs
+        `echo "gem 'parlour', github: 'apiology/parlour', branch: '2026-10-21'" >> Gemfile`
 
         # Run bundle install.
         system('bundle install')
