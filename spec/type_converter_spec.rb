@@ -203,6 +203,57 @@ describe Sord::TypeConverter do
           Types::Hash.new(Types::Hash.new('String', 'Integer'), Types::Hash.new('Symbol', 'Float'))
       end
 
+      it 'handles an intersection of string-keyed hashes by returning a record' do
+        expect(yard_to_parlour_default('Hash{"gid" => String} & Hash{"name" => String, nil}')).to eq \
+          Sord::TypeConverter::StringKeyedRecord.new(
+            'gid' => Types::Raw.new('String'),
+            'name' => Types::Nilable.new('String'),
+          )
+        expect(yard_to_parlour_default('{"gid" => String}&{"number" => Float, Integer, nil}')).to eq \
+          Sord::TypeConverter::StringKeyedRecord.new(
+            'gid' => Types::Raw.new('String'),
+            'number' => Types::Nilable.new(Types::Union.new(['Float', 'Integer'])),
+          )
+      end
+
+      it 'handles a single string-keyed hash by returning a record' do
+        expect(yard_to_parlour_default('Hash{"gid" => String}')).to eq \
+          Sord::TypeConverter::StringKeyedRecord.new('gid' => Types::Raw.new('String'))
+      end
+
+      it 'handles records nested in other types' do
+        expect(yard_to_parlour_default(
+          "Hash{\"unwrapped\" => Hash{String => Object}} &\n" \
+          "Hash{\"assignee\" => Hash{\"gid\" => String} & Hash{\"name\" => String}, nil} &\n" \
+          "Hash{\"custom_fields\" => Array<\n  Hash{\"gid\" => String} &\n  Hash{\"name\" => String}\n>}"
+        )).to eq \
+          Sord::TypeConverter::StringKeyedRecord.new(
+            'unwrapped' => Types::Hash.new('String', 'Object'),
+            'assignee' => Types::Nilable.new(
+              Sord::TypeConverter::StringKeyedRecord.new(
+                'gid' => Types::Raw.new('String'),
+                'name' => Types::Raw.new('String'),
+              )
+            ),
+            'custom_fields' => Types::Array.new(
+              Sord::TypeConverter::StringKeyedRecord.new(
+                'gid' => Types::Raw.new('String'),
+                'name' => Types::Raw.new('String'),
+              )
+            ),
+          )
+      end
+
+      it 'generates records with string keys' do
+        record = yard_to_parlour_default('Hash{"gid" => String} & Hash{"name" => String, nil}')
+        expect(record.generate_rbs).to eq '{ "gid" => String, "name" => String? }'
+        expect(record.generate_rbi).to eq '{ "gid" => String, "name" => T.nilable(String) }'
+      end
+
+      it 'handles Hash types written across several lines' do
+        expect(yard_to_parlour_default("Hash{String =>\n  Integer}")).to eq Types::Hash.new('String', 'Integer')
+      end
+
       it 'handles shorthand Array syntax' do
         expect(yard_to_parlour_default('<String>')).to eq Types::Array.new('String')
         expect(yard_to_parlour_default('<String, <Boolean, Symbol>>')).to eq \

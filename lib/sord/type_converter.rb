@@ -46,6 +46,15 @@ module Sord
     # Built in parlour single arg generics
     SINGLE_ARG_GENERIC_TYPES = %w{Array Set Enumerable Enumerator Range}
 
+    # A regular expression which matches a Hash written with braces, either
+    # "Hash{String => Symbol}" or "{String => Symbol}", capturing the part
+    # inside the braces.
+    BRACED_HASH_REGEX = /\A(?:Hash)?\s*\{(.*)\}\z/
+
+    # A regular expression which matches a string literal used as a hash key,
+    # such as "\"name\"", capturing the string's contents.
+    STRING_KEY_REGEX = /\A"([^"]*)"\z/
+
     # Given a string of YARD type parameters (without angle brackets), splits
     # the string into an array of each type parameter.
     # @param [String] params The type parameters.
@@ -97,6 +106,59 @@ module Sord
       result
     end
 
+    # Splits a YARD intersection type, such as "Hash{\"a\" => A} & Hash{\"b\" => B}",
+    # on each "&" outside of brackets.
+    # @param [String] type The YARD type.
+    # @return [Array<String>] The intersected types; just the given type if it
+    #   is not an intersection.
+    def self.split_intersection(type)
+      result = [+""]
+      current_bracketing_level = 0
+
+      type.each_char.with_index do |char, index|
+        current_bracketing_level += 1 if ['<', '{', '('].include?(char)
+        # As in split_type_parameters, the ">" of a hash rocket closes nothing.
+        current_bracketing_level -= 1 if ['>', '}', ')'].include?(char) && type[index - 1] != '='
+
+        if char == '&' && current_bracketing_level == 0
+          result << +""
+        else
+          result.last << char
+        end
+      end
+
+      result.map(&:strip)
+    end
+
+    # A record type whose keys are strings, such as
+    # { "gid" => String, "name" => String? }. Parlour::Types::Record only
+    # supports Symbol keys.
+    class StringKeyedRecord < Parlour::Types::Type
+      # @param [Hash{String => Parlour::Types::Type}] keys_to_types
+      def initialize(keys_to_types)
+        @keys_to_types = keys_to_types
+      end
+
+      # @return [Hash{String => Parlour::Types::Type}]
+      attr_reader :keys_to_types
+
+      def ==(other)
+        StringKeyedRecord === other && keys_to_types == other.keys_to_types
+      end
+
+      def generate_rbi
+        "{ #{keys_to_types.map { |k, v| "#{k.inspect} => #{v.generate_rbi}" }.join(', ')} }"
+      end
+
+      def generate_rbs
+        "{ #{keys_to_types.map { |k, v| "#{k.inspect} => #{v.generate_rbs}" }.join(', ')} }"
+      end
+
+      def describe
+        "{ #{keys_to_types.map { |k, v| "#{k.inspect} => #{v.describe}" }.join(', ')} }"
+      end
+    end
+
     # Configuration for how the type converter should work in particular cases.
     class Configuration
       def initialize(replace_errors_with_untyped:, replace_unresolved_with_untyped:, output_language:)
@@ -126,6 +188,15 @@ module Sord
     # @param [Configuration] config The generation configuration.
     # @return [Parlour::Types::Type]
     def self.yard_to_parlour(yard, item, config)
+      if yard.is_a?(String)
+        # A tag type written across several comment lines arrives with
+        # newlines, which the line-anchored regexes below can't match.
+        yard = yard.gsub(/\s*\n\s*/, ' ')
+
+        record = intersection_to_record(yard, item, config)
+        return record if record
+      end
+
       case yard
       when nil # Type not specified
         Parlour::Types::Untyped.new
@@ -261,6 +332,37 @@ module Sord
 
         return handle_sord_error(yard.to_s, "#{yard.inspect} does not appear to be a type", item, config.replace_errors_with_untyped)
       end
+    end
+
+    # Converts a YARD intersection of single-key, string-keyed hashes, such as
+    # "Hash{\"gid\" => String} & Hash{\"name\" => String, nil}", into a
+    # record. A lone "Hash{\"gid\" => String}" is a one-key record.
+    # @param [String] yard The YARD type.
+    # @param [YARD::CodeObjects::Base] item
+    # @param [Configuration] config
+    # @return [StringKeyedRecord, nil] nil if the type is not of this form.
+    def self.intersection_to_record(yard, item, config)
+      fields = split_intersection(yard).map { |type| record_field(type) }
+      return if fields.any?(&:nil?)
+
+      StringKeyedRecord.new(
+        fields.to_h { |key, value| [key, yard_to_parlour(value, item, config)] }
+      )
+    end
+
+    # @param [String] type A YARD type, such as "Hash{\"name\" => String, nil}".
+    # @return [Array(String, Array<String>), nil] The key and the YARD value
+    #   types, such as ["name", ["String", "nil"]], or nil if the type is not
+    #   a single-key, string-keyed hash.
+    def self.record_field(type)
+      hash_match = BRACED_HASH_REGEX.match(type)
+      return unless hash_match
+
+      key, value, *rest = split_type_parameters(hash_match[1])
+      return unless rest.empty? && key.is_a?(String) && value.is_a?(Array)
+
+      key_match = STRING_KEY_REGEX.match(key)
+      [key_match[1], value] if key_match
     end
 
     # Handles SORD_ERRORs.
