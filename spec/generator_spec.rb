@@ -2133,4 +2133,33 @@ END
       end
     RUBY
   end
+
+  it 'uses @rbs parameter and return types in RBS' do
+    YARD.parse_string(<<-RUBY)
+      class A
+        # @rbs h: { "a" => Hash[String, untyped] }
+        # @param x [String]
+        # @rbs return: Array[{ "b" => Integer }]
+        # @return [Array<Hash>]
+        def foo(h, x); end
+      end
+    RUBY
+
+    expect(rbs_gen.generate.strip).to eq fix_heredoc(<<-RUBY)
+      class A
+        # _@param_ `x`
+        def foo: ({ "a" => Hash[String, untyped] } h, String x) -> Array[{ "b" => Integer }]
+      end
+    RUBY
+
+    expect(rbi_gen.generate.strip).to eq fix_heredoc(<<-RUBY)
+      # typed: strong
+      class A
+        # sord omit - no YARD type given for "h", using untyped
+        # _@param_ `x`
+        sig { params(h: T.untyped, x: String).returns(T::Array[T::Hash[T.untyped, T.untyped]]) }
+        def foo(h, x); end
+      end
+    RUBY
+  end
 end

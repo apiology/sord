@@ -299,6 +299,17 @@ module Sord
       method.overridden_method.tag(tag_name)
     end
 
+    # Types from `# @rbs name: Type` and `# @rbs return: Type` comment lines,
+    # used verbatim in RBS output.
+    # @param method [YARD::CodeObjects::MethodObject]
+    # @return [Hash{String => Parlour::Types::Raw}]
+    def rbs_annotation_types(method)
+      return {} unless @mode == :rbs
+
+      method.docstring.all.scan(/^@rbs\s+(\w+):\s*(.+)$/)
+        .to_h { |name, type| [name, Parlour::Types::Raw.new(type.strip)] }
+    end
+
     # Given a YARD NamespaceObject, add lines defining its methods and their
     # signatures to the current file.
     # @param [YARD::CodeObjects::NamespaceObject] item
@@ -345,10 +356,15 @@ module Sord
           parameter_names_and_defaults_to_tags[['&blk']] = nil
         end
 
+        rbs_types = rbs_annotation_types(meth)
+
         parameter_types = parameter_names_and_defaults_to_tags.map do |name_and_default, tag|
           name = name_and_default.first
+          rbs_type = rbs_types[name.delete('*:&')]
 
-          if tag
+          if rbs_type
+            rbs_type
+          elsif tag
             TypeConverter.yard_to_parlour(tag.types, meth, @type_converter_config)
           elsif name.start_with? '&'
             # Find yieldparams and yieldreturn
@@ -419,6 +435,8 @@ module Sord
         return_tags = method_tags(meth, 'return')
         returns = if meth.name == :initialize && !@use_original_initialize_return
           nil
+        elsif rbs_types['return']
+          rbs_types['return']
         elsif return_tags.length == 0
           Logging.omit("no YARD return type given, using untyped", meth)
           Parlour::Types::Untyped.new
